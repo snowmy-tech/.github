@@ -3,7 +3,9 @@ name: Auto Label PR
 # Official GitHub action: https://github.com/actions/labeler
 # Automatically classifies pull requests by changed-file paths.
 
-on: [pull_request_target]
+on:
+  pull_request_target:
+  workflow_dispatch:
 
 jobs:
   labeler:
