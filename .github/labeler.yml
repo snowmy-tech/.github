@@ -1,0 +1,20 @@
+# Official actions/labeler configuration
+# Classifies PRs by which files changed.
+
+documentation:
+  - changed-files:
+    - any-glob-to-any-file: docs/**
+    - any-glob-to-any-file: "*.md"
+
+issue-template:
+  - changed-files:
+    - any-glob-to-any-file: ISSUE_TEMPLATE/**
+
+workflow:
+  - changed-files:
+    - any-glob-to-any-file: .github/workflows/**
+    - any-glob-to-any-file: workflow-templates/**
+
+profile:
+  - changed-files:
+    - any-glob-to-any-file: profile/**
