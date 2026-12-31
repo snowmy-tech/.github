@@ -1,0 +1,11 @@
+# Dependabot: automatic dependency updates
+# Official GitHub feature — no third-party dependency.
+
+version: 2
+updates:
+  # GitHub Actions versions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  # npm / pip / etc. can be added as needed
