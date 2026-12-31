@@ -8,6 +8,5 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-  # npm / pip / etc. can be added as needed
-  commit-message:
-    prefix: chore(deps)
+    commit-message:
+      prefix: "chore(deps)"
