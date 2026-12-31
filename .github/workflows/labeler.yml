@@ -4,7 +4,7 @@ name: Auto Label PR
 # Automatically classifies pull requests by changed-file paths.
 
 on:
-  pull_request_target:
+  pull_request:
   workflow_dispatch:
 
 jobs:
