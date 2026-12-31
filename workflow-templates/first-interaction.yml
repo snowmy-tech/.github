@@ -1,0 +1,22 @@
+name: First Interaction
+
+# Official action: https://github.com/actions/first-interaction
+# Greets first-time issue reporters and first-time pull request authors.
+
+on: [issues, pull_request_target]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/first-interaction@v1
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          issue-message: |
+            Thanks for opening your first issue in this repository! 🎉
+            A maintainer will triage it shortly. In the meantime, please make
+            sure you have filled in all the required sections of the issue form.
+          pr-message: |
+            Thanks for opening your first pull request in this repository! 🎉
+            Please make sure your PR is linked to an issue and follows the
+            pull request template. A maintainer will review it shortly.

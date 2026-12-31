@@ -1,0 +1,5 @@
+{
+  "name": "Pull Request Labeler",
+  "description": "Automatically label pull requests based on changed files (official actions/labeler)",
+  "categories": ["Automation"]
+}
