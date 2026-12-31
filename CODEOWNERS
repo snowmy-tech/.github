@@ -1,0 +1,3 @@
+# Org-wide default code owners (GitHub official CODEOWNERS mechanism).
+# PRs automatically request review from owners; the PR author is skipped automatically.
+* @skysze-polyu @skysze-buhk
