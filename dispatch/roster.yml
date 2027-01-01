@@ -1,0 +1,113 @@
+# dispatch/roster.yml — 派工 bot 讀這份
+# 說明文件:docs/agent-dispatch.md
+version: 0.2
+
+rules:
+  max_rounds: 2
+  round_counted_at: gate_reject        # 只有閘門判「不通過」才算一輪
+  on_exhausted: return_to_front
+  compare_counts_as_one_round: true
+  only_dispatch_status: ready
+  reassign_max: 2                      # 接單逾時最多改派 2 次,不算輪次
+  pick_order: [good_at_match, tier, round_robin]
+  fallback_pick: any_ready
+  source_of_truth: project
+  sync: one_way                        # Project → Slack / Asana,只在狀態改變時
+  log_format: "[{segment}] {action} | {key}={value}"
+
+timeouts:                              # 建議值,可以調
+  dispatch_grace: 5m
+  agent_pickup: 30m
+  agent_delivery: 24h
+  gate_review: 2h
+  experiment_wait: 24h
+
+types: [research, execute, fix, optimize]
+
+statuses: [收件, 派工中, 待派, 執行中, 閘門, 實驗中, 比較, 等Sky裁決, 交還前台, 完成, 否決]
+
+segments:
+  dispatch:
+    enter_when: { event: issues.opened, assignee: none, after: dispatch_grace }
+    lock: { from: 收件, to: 派工中 }
+    exit_when: { assignee: set, in_project: true, status: 執行中 }
+    fallback: { status: 待派, notify: sky }
+  gate:
+    enter_when: { event: [pull_request.opened, pull_request.ready_for_review] }
+    checks: [direction, completeness]   # 依序判斷
+    on_fail:
+      direction: experiment
+      completeness: continuation
+      undecidable: experiment
+    fallback: return_to_front
+  return_to_front:
+    enter_when: { any: [round_exhausted, timeout, undecidable, illegal_transition] }
+
+subtasks:
+  experiment:                          # A/B 實驗單
+    context: blind
+    baseline: gate_commit
+    isolation: mirror_repo
+    mirror_name: "exp-{repo}-{issue}-{group}"
+    mirror_visibility: private
+    agent_access: mirror_only          # 該 agent 的 GitHub App 只裝在鏡像倉庫
+    tracking: project_only             # 只用 Project「實驗組」欄位歸組,不互相連結
+    on_delivered: compare_then_merge   # 比較單 → 勝出的帶回主倉庫 → 鏡像封存
+    rounds: same_as_parent
+  continuation:                        # 補足 / 優化
+    context: full
+    branch: continue_parent
+    links: sub_issue
+    assignee: same_agent
+    rounds: shared_with_parent
+
+agents:
+  - name: copilot
+    status: pending                    # 設定好改成 ready
+    tier: 1
+    dispatch: { method: assign, target: Copilot }
+    good_at: [execute, fix]
+
+  - name: claude
+    status: pending
+    tier: 1
+    dispatch: { method: assign, target: Claude }    # Agent HQ
+    good_at: [execute, research]
+
+  - name: codex
+    status: pending
+    tier: 1
+    dispatch: { method: assign, target: Codex }     # Agent HQ
+    good_at: [execute, fix]
+
+  - name: jules
+    status: pending
+    tier: 2
+    dispatch: { method: label, value: jules }
+    good_at: [execute]                 # Sky:跑 task 能力可以
+
+  - name: kilo
+    status: pending
+    tier: 2
+    dispatch: { method: comment, value: "@kilocode-bot" }
+    good_at: [execute, fix]
+
+  - name: opencode
+    status: pending
+    tier: 2
+    dispatch: { method: comment, value: "/oc" }
+    good_at: [execute, fix]
+    note: 只有 v1 支援 GitHub 觸發
+
+  - name: mistral
+    status: pending
+    tier: 3
+    dispatch: { method: webhook, url: TODO }        # 待補 webhook
+    good_at: [research]
+    note: 狀態要另外回寫到 Project
+
+  # - name: custom-xxx                 # custom agent 留位
+  #   status: pending
+  #   tier: 1
+  #   dispatch: { method: assign, target: xxx }
+  #   good_at: []

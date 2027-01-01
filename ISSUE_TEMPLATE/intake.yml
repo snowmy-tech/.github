@@ -1,0 +1,14 @@
+name: 收件單
+description: 原封不動記下 Sky 的話,不加判斷
+body:
+  - type: markdown
+    attributes:
+      value: |
+        只貼原話。type、負責 agent、輪次都由後面的派工 bot 和 review assist 處理。
+  - type: textarea
+    id: original
+    attributes:
+      label: Sky 的原話
+      description: 原封不動貼上,不改寫、不補充、不拆解意圖
+    validations:
+      required: true
