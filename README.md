@@ -7,9 +7,9 @@ in the org that does not define its own copies:
 
 | Path | Purpose |
 |---|---|
-| `ISSUE_TEMPLATE/` | Issue Forms: Bug Report / Feature Request (official GitHub docs templates), 收件單 intake |
-| `dispatch/` | Agent 調度管線設定:派工名單 `roster.yml`、比較單模板 |
-| `docs/agent-dispatch.md` | Agent 調度管線說明(三段流程、權限、條件決策) |
+| `ISSUE_TEMPLATE/` | Issue Forms: Bug Report / Feature Request (official GitHub docs templates), Intake |
+| `dispatch/` | Agent dispatch config: `roster.yml`, compare template |
+| `docs/agent-dispatch.md` | Agent dispatch pipeline spec |
 | `pull_request_template.md` | Default pull request description template |
 | `profile/README.md` | Organization public profile |
 | `workflow-templates/` | Official Actions offered when creating a new repo in this org |

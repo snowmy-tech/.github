@@ -1,10 +1,10 @@
-<!-- PR 標題請用 semantic 格式,例如 feat: / fix: / docs: -->
+<!-- PR title must be semantic: feat: / fix: / docs: ... -->
 
-## 對應單號
+## Issue
 Closes #
 
-## 做了什麼
+## Changes
 -
 
-## 證據
-<!-- 截圖、預覽連結、測試結果 -->
+## Evidence
+<!-- screenshots, preview links, test results -->

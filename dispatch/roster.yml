@@ -1,21 +1,21 @@
-# dispatch/roster.yml — 派工 bot 讀這份
-# 說明文件:docs/agent-dispatch.md
+# dispatch/roster.yml - read by dispatch_bot
+# Spec: docs/agent-dispatch.md
 version: 0.2
 
 rules:
   max_rounds: 2
-  round_counted_at: gate_reject        # 只有閘門判「不通過」才算一輪
-  on_exhausted: return_to_front
+  round_counted_at: gate_reject        # only a failed gate check costs a round
+  on_exhausted: returned_to_front
   compare_counts_as_one_round: true
   only_dispatch_status: ready
-  reassign_max: 2                      # 接單逾時最多改派 2 次,不算輪次
+  reassign_max: 2                      # pickup timeouts, no round cost
   pick_order: [good_at_match, tier, round_robin]
   fallback_pick: any_ready
   source_of_truth: project
-  sync: one_way                        # Project → Slack / Asana,只在狀態改變時
+  sync: one_way                        # project -> slack, asana; on status change only
   log_format: "[{segment}] {action} | {key}={value}"
 
-timeouts:                              # 建議值,可以調
+timeouts:                              # defaults, tunable
   dispatch_grace: 5m
   agent_pickup: 30m
   agent_delivery: 24h
@@ -24,37 +24,48 @@ timeouts:                              # 建議值,可以調
 
 types: [research, execute, fix, optimize]
 
-statuses: [收件, 派工中, 待派, 執行中, 閘門, 實驗中, 比較, 等Sky裁決, 交還前台, 完成, 否決]
+statuses:
+  - intake
+  - dispatching
+  - queued
+  - in_progress
+  - gate
+  - experimenting
+  - comparing
+  - awaiting_sky
+  - returned_to_front
+  - done
+  - rejected
 
 segments:
   dispatch:
     enter_when: { event: issues.opened, assignee: none, after: dispatch_grace }
-    lock: { from: 收件, to: 派工中 }
-    exit_when: { assignee: set, in_project: true, status: 執行中 }
-    fallback: { status: 待派, notify: sky }
+    lock: { from: intake, to: dispatching }
+    exit_when: { assignee: set, in_project: true, status: in_progress }
+    fallback: { status: queued, notify: sky }
   gate:
     enter_when: { event: [pull_request.opened, pull_request.ready_for_review] }
-    checks: [direction, completeness]   # 依序判斷
+    checks: [direction, completeness]  # evaluated in order
     on_fail:
       direction: experiment
       completeness: continuation
       undecidable: experiment
-    fallback: return_to_front
-  return_to_front:
+    fallback: returned_to_front
+  returned_to_front:
     enter_when: { any: [round_exhausted, timeout, undecidable, illegal_transition] }
 
 subtasks:
-  experiment:                          # A/B 實驗單
+  experiment:                          # A/B
     context: blind
     baseline: gate_commit
     isolation: mirror_repo
     mirror_name: "exp-{repo}-{issue}-{group}"
     mirror_visibility: private
-    agent_access: mirror_only          # 該 agent 的 GitHub App 只裝在鏡像倉庫
-    tracking: project_only             # 只用 Project「實驗組」欄位歸組,不互相連結
-    on_delivered: compare_then_merge   # 比較單 → 勝出的帶回主倉庫 → 鏡像封存
+    agent_access: mirror_only          # agent's GitHub App installed on mirror only
+    tracking: project_only             # grouped by experiment_group, no cross-links
+    on_delivered: compare_then_merge   # compare -> merge winner -> archive mirror
     rounds: same_as_parent
-  continuation:                        # 補足 / 優化
+  continuation:                        # complete / optimize
     context: full
     branch: continue_parent
     links: sub_issue
@@ -63,7 +74,7 @@ subtasks:
 
 agents:
   - name: copilot
-    status: pending                    # 設定好改成 ready
+    status: pending                    # set to ready once configured
     tier: 1
     dispatch: { method: assign, target: Copilot }
     good_at: [execute, fix]
@@ -84,7 +95,7 @@ agents:
     status: pending
     tier: 2
     dispatch: { method: label, value: jules }
-    good_at: [execute]                 # Sky:跑 task 能力可以
+    good_at: [execute]
 
   - name: kilo
     status: pending
@@ -97,16 +108,16 @@ agents:
     tier: 2
     dispatch: { method: comment, value: "/oc" }
     good_at: [execute, fix]
-    note: 只有 v1 支援 GitHub 觸發
+    note: GitHub trigger supported on v1 only
 
   - name: mistral
     status: pending
     tier: 3
-    dispatch: { method: webhook, url: TODO }        # 待補 webhook
+    dispatch: { method: webhook, url: TODO }        # webhook pending
     good_at: [research]
-    note: 狀態要另外回寫到 Project
+    note: status must be written back to the Project separately
 
-  # - name: custom-xxx                 # custom agent 留位
+  # - name: custom-xxx
   #   status: pending
   #   tier: 1
   #   dispatch: { method: assign, target: xxx }

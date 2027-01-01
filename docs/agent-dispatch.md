@@ -1,186 +1,189 @@
-# Agent 調度管線 v0.2
+# Agent Dispatch Pipeline v0.2
 
-> GitHub 是工作台和運行環境,不是代碼倉。這份文件是 Sky 和所有 agent 共同的依據。
-> 機器讀的設定在 `dispatch/roster.yml`;這份是給人和 agent 讀的說明。
+> GitHub is the workbench and runtime, not a code store. This file is the shared contract for Sky and every agent.
+> Machine-readable config: `dispatch/roster.yml`. This file is the human/agent-readable spec.
 
-## 0. 核心原則
+## 0. Principles
 
-1. **越靠近 Sky,權力越小;越靠近執行,自由越大。**
-2. **段與段完全斷開。** 每一段只盯著一個狀態,條件成立就自己進場,不靠上一段「交棒」。
-3. **Project 是唯一的真相。** 狀態只寫在 Project 上,Slack 和 Asana 只是鏡子。
-4. **每個狀態都有出口。** 出錯、逾時或判斷不了,預設出口都是「交還前台」,永遠不卡在中間。
-5. **最多 2 輪測試,不再爭辯。** 用完就由前台 agent 接手,帶回給 Sky 裁決。
+1. **The closer to Sky, the less authority; the closer to execution, the more freedom.**
+2. **Segments are fully decoupled.** Each segment watches one state and enters on its own when the condition holds. No hand-offs.
+3. **The Project is the single source of truth.** Status lives only in the Project; Slack and Asana are mirrors.
+4. **Every state has an exit.** On error, timeout or undecidable input, the default exit is `returned_to_front`. Nothing stalls mid-pipeline.
+5. **Max 2 test rounds, no further debate.** When exhausted, `front_agent` takes over and brings it to Sky.
 
-## 1. 流程總覽
+## 1. Flow
 
 ```
-Sky 說一個任務
-  → ① 收件:前台 agent 開 Issue(只有 title + 原話)
-  ── 斷點 1 ──
-  → ② 派工:派工 bot 判斷 type、從名單 assign、排進 Project、啟動
-  → ③ 執行:agent 自主調度,交貨(PR)
-  ── 斷點 2 ──
-  → ④ 閘門:review assist 判斷
-       ├─ 通過        → 等 Sky 裁決 → 完成
-       ├─ 完成度問題  → 接續單(同 agent,全上下文)→ 回 ③
-       ├─ 方向問題    → 實驗單(鏡像隔離,A/B)→ 比較單
-       └─ 輪次用完 / 判斷不了 → ⑤ 交還前台 → Sky
+Sky states a task
+  -> [1] intake:    front_agent opens an issue (title + original words only)
+  ---- break 1 ----
+  -> [2] dispatch:  dispatch_bot sets type, assigns from roster, adds to Project, starts
+  -> [3] execute:   executor self-orchestrates, delivers a PR
+  ---- break 2 ----
+  -> [4] gate:      review_assist decides
+        |- pass                  -> awaiting_sky -> done
+        |- completeness issue    -> continuation (same agent, full context) -> [3]
+        |- direction issue       -> experiment (mirror-isolated A/B) -> comparing
+        '- rounds exhausted / undecidable -> [5] returned_to_front -> Sky
 ```
 
-## 2. 狀態轉換表
+## 2. State transitions
 
-Project 的「狀態」欄位只能照這張表移動。不在表上的移動,一律視為錯誤,並交還前台。
+The Project `status` field may only move along this table. Any other move is illegal and goes to `returned_to_front`.
 
-| 從 | 到 | 誰來改 | 條件 |
+| from | to | actor | condition |
 |---|---|---|---|
-| 收件 | 派工中 | 派工 bot | 沒有 assignee,並且已過等待期(上鎖) |
-| 派工中 | 執行中 | 派工 bot | 已叫醒 agent |
-| 派工中 | 待派 | 派工 bot | 沒有任何 `ready` 的 agent |
-| 待派 | 派工中 | 派工 bot | 有 agent 變成 `ready`,或 Sky 手動放行 |
-| 執行中 | 派工中 | 派工 bot | 接單逾時,改派(不算輪次) |
-| 執行中 | 閘門 | review assist | PR 開啟或 ready for review;或交貨逾時(視為半成品) |
-| 閘門 | 等 Sky 裁決 | review assist | 兩題都通過 |
-| 閘門 | 執行中 | review assist | 完成度問題 → 接續單(輪次 +1) |
-| 閘門 | 實驗中 | review assist | 方向問題 → 實驗單(輪次 +1) |
-| 實驗中 | 比較 | review assist | 全部交貨,或實驗等待逾時 |
-| 比較 | 等 Sky 裁決 | review assist | 有明確勝出 |
-| 任何狀態 | 交還前台 | 當段負責者 | 輪次 = 2、逾時、判斷不了、非法移動 |
-| 等 Sky 裁決 / 交還前台 | 完成 / 否決 | Sky | merge = 完成,close = 否決 |
-| 交還前台 | 收件 | Sky | Sky 決定重新來過 |
+| intake | dispatching | dispatch_bot | no assignee and `dispatch_grace` elapsed (lock) |
+| dispatching | in_progress | dispatch_bot | agent triggered |
+| dispatching | queued | dispatch_bot | no `ready` agent available |
+| queued | dispatching | dispatch_bot | an agent becomes `ready`, or Sky releases manually |
+| in_progress | dispatching | dispatch_bot | `agent_pickup` timeout -> reassign (no round cost) |
+| in_progress | gate | review_assist | PR opened / ready_for_review, or `agent_delivery` timeout (treated as partial) |
+| gate | awaiting_sky | review_assist | both checks pass |
+| gate | in_progress | review_assist | completeness fail -> continuation (round +1) |
+| gate | experimenting | review_assist | direction fail -> experiment (round +1) |
+| experimenting | comparing | review_assist | all groups delivered, or `experiment_wait` timeout |
+| comparing | awaiting_sky | review_assist | clear winner |
+| any | returned_to_front | current owner | round exhausted, timeout, undecidable, illegal transition |
+| awaiting_sky / returned_to_front | done / rejected | Sky | merge = done, close = rejected |
+| returned_to_front | intake | Sky | Sky restarts the task |
 
-## 3. 權限表
+## 3. Permissions
 
-| 角色 | 能做 | 不能做 | 上限 / 交接 |
+| role | can | cannot | limit / hand-off |
 |---|---|---|---|
-| ① 前台 agent | 把 Sky 的原話開成 Issue;Sky 明說了幾件事,就開幾張 | 委派、改寫原意、加自己的判斷、選 type、加 label | 開完單即退場;輪次用完後接手,帶回給 Sky |
-| ② 派工 bot | 判斷 type、從名單 assign、排進 Project、改派 | 超出既有容錯範圍的決定 | 找不到人就停在「待派」並通知 Sky,不亂派 |
-| ③ 執行 agent | 自主調度;方向不對可以改走;可以開子單 | 自己裁決通過 | 交貨為止 |
-| ④ Review assist | 關閘;判斷通過、補足、補救;開實驗單和比較單;記輪次 | 無限爭辯 | 最多 2 輪 |
-| Sky | 最終裁決(merge = 通過,close = 否決,留言 = 退回) | — | — |
+| front_agent | open issues with Sky's original words; one issue per distinct item Sky stated | delegate, rephrase, add own judgment, set type, add labels | exits after opening; re-enters only on `returned_to_front` |
+| dispatch_bot | set type, assign from roster, add to Project, reassign | decide outside the existing fault-tolerance range | if nobody fits -> `queued` + notify Sky; never guess |
+| executor | self-orchestrate; change direction; open sub-issues | approve its own work | ends at delivery |
+| review_assist | close the gate; pass / continuation / experiment; open experiment and compare issues; count rounds | debate indefinitely | max 2 rounds |
+| Sky | final decision (merge = pass, close = reject, comment = send back) | - | - |
 
-## 4. 角色指令
+## 4. Role prompts
 
-這幾段可以直接貼進各 agent 的指令或 `AGENTS.md`。
+Paste these into each agent's instructions or `AGENTS.md`.
 
-### 4.1 前台 agent
-
-```
-你是收件員,只做一件事:把 Sky 的話開成 issue。
-- title:從 Sky 的原話截取,不超過 60 字,不改寫。
-- body:貼上 Sky 的原話全文。
-- Sky 明確說了幾件不同的事,可以開成幾張單;每張單的 body
-  先貼對應的那一句,再在下面附上完整原話。
-- 不選 type、不加 label、不 assign、不補充、不解釋。
-- 開完單就結束。之後只有在「交還前台」時才重新接手,
-  把整件事的經過和選項帶回給 Sky。
-```
-
-### 4.2 派工 bot
+### 4.1 front_agent
 
 ```
-你是派工員,只處理「沒有 assignee」的 issue。
-1. 先把狀態從「收件」改成「派工中」;狀態不是「收件」就直接離開。
-2. 再看一次 assignee;已經有人接了就解鎖離開。
-3. 判斷 type(research / execute / fix / optimize)。永遠選一個,不要停下來。
-4. 按 dispatch/roster.yml 選 agent:ready + good_at 符合 → tier 高的優先 → 同 tier 輪流。
-   沒有合適的就放寬到任何 ready 的 agent;一個都沒有就改成「待派」並通知 Sky。
-5. 照名單上的方式叫醒 agent,留一行記錄,狀態改成「執行中」。
-6. 接單逾時就改派下一位,最多改派 2 次;改派不算輪次。
+You are the intake clerk. You do exactly one thing: turn Sky's words into issues.
+- title: an excerpt of Sky's words, max 60 chars, never rephrased.
+- body: Sky's original words, verbatim.
+- If Sky explicitly stated several distinct items, open one issue per item.
+  Each body starts with the matching sentence, followed by the full original message.
+- Never set type, add labels, assign, add context, or explain.
+- Stop after opening. Re-enter only on returned_to_front: bring the full history
+  and the options back to Sky.
 ```
 
-### 4.3 Review assist
+### 4.2 dispatch_bot
 
 ```
-你是閘門,只問兩個問題,按順序判斷:
-1. 方向對嗎?(和 Sky 的原話比對;執行 agent 對你的意見有沒有異議)
-   否 → 開實驗單(鏡像隔離),輪次 +1。
-2. 做完、做好了嗎?
-   否 → 開接續單(同一個 agent、帶全部上下文),輪次 +1。
-兩題都通過 → 狀態改成「等 Sky 裁決」。
-判斷不了 → 當作方向問題處理。
-輪次加 1 之後如果等於 2 → 不再開新單,直接交還前台。
-不和執行 agent 爭辯;有異議就交給實驗去證明。
+You are the dispatcher. You only handle issues with no assignee.
+1. Lock: move status intake -> dispatching. If status is not intake, exit.
+2. Re-check assignee. If someone took it during the grace period, unlock and exit.
+3. Set type (research | execute | fix | optimize). Always pick one; never block.
+   A wrong type is acceptable because the executor may change direction.
+4. Pick an agent per dispatch/roster.yml:
+   status == ready AND type in good_at -> highest tier first -> round-robin within tier.
+   None fits -> any ready agent. None ready -> status queued + notify Sky.
+5. Trigger the agent using its dispatch method, write a log line, set status in_progress.
+6. On agent_pickup timeout, reassign to the next agent (max 2 reassigns, no round cost).
 ```
 
-## 5. 進場和離場條件
+### 4.3 review_assist
 
-| 段 | 什麼時候進場 | 什麼時候離場 |
+```
+You are the gate. Ask two questions, in order:
+1. Is the direction right? (compare against Sky's original words; does the executor dispute your review?)
+   No -> open an experiment (mirror-isolated), round += 1.
+2. Is it complete and good enough?
+   No -> open a continuation (same agent, full context), round += 1.
+Both pass -> status awaiting_sky.
+Undecidable -> treat as a direction issue.
+If round == max_rounds after incrementing -> do not open new work; status returned_to_front.
+Never debate the executor. Disagreement is settled by experiment.
+```
+
+## 5. Entry and exit conditions
+
+| segment | enters when | exits when |
 |---|---|---|
-| 收件 | 任何人開 issue 時(前台 agent,或執行中 agent 拆出來的子單) | 單開好了 |
-| 派工 | issue 開啟、沒有 assignee,並且已過等待期 | 已 assign 且已排進 Project |
-| 執行 | 被 assign 之後 | 開出 PR |
-| 閘門 | PR 開啟,或標記為 ready for review | 通過、接續、實驗,或交還前台 |
-| 交還前台 | 輪次 = 2,或任何一段逾時、判斷不了 | Sky 裁決 |
+| intake | anyone opens an issue (front_agent, or an executor spawning a sub-issue) | issue created |
+| dispatch | issue open, no assignee, `dispatch_grace` elapsed | assigned and in Project |
+| execute | assigned | PR opened |
+| gate | PR opened or ready_for_review | pass / continuation / experiment / returned_to_front |
+| returned_to_front | round exhausted, any timeout, undecidable | Sky decides |
 
-**子單規則只有一條:看 assignee 這一格。** 執行 agent 拆出來的子單,自己 assign 自己,派工 bot 就不會進場;不 assign,就等於交給派工 bot 去分。
+**Sub-issue rule: the assignee field decides.** An executor that self-assigns a sub-issue keeps it; leaving it unassigned hands it to `dispatch_bot`.
 
-## 6. 條件決策區(防斷設計)
+## 6. Decision zone (anti-break design)
 
-### 6.1 輪次規則
+### 6.1 Rounds
 
-- 只有閘門判「不通過」的時候,輪次才加 1。派工和改派都不算。
-- 加 1 之後如果等於 2,就不再開新單,直接交還前台。
-- 實驗單和它的比較,算在同一輪。
-- 接續單和母單共用輪次。
+- `round` increments only when the gate fails a delivery. Dispatch and reassign never count.
+- If `round == max_rounds` after incrementing, go to `returned_to_front`.
+- An experiment and its comparison count as one round.
+- Continuations share the parent's round counter.
 
-### 6.2 比較決策(實驗結束後)
+### 6.2 Comparison
 
-1. 所有實驗組都交貨,或者實驗等待逾時 → review assist 開一張比較單(`dispatch/templates/compare.md`)。
-2. 有明確勝出 → 把勝出的成果帶回主倉庫 → 等 Sky 裁決;鏡像倉庫封存。
-3. 分不出勝負,或全部不行 → 交還前台。
+1. All groups delivered, or `experiment_wait` elapsed -> review_assist opens a compare issue (`dispatch/templates/compare.md`).
+2. Clear winner -> bring the result back to the main repo -> `awaiting_sky`; archive the mirror repo.
+3. No winner, or all fail -> `returned_to_front`.
 
-### 6.3 逾時表(建議值,可以調)
+### 6.3 Timeouts (defaults, tunable)
 
-| 位置 | 時限 | 到時的預設出口 |
+| key | value | on expiry |
 |---|---|---|
-| 派工等待期(開單後) | 5 分鐘 | 派工 bot 進場 |
-| 接單(assign 後沒動靜) | 30 分鐘 | 改派下一位 |
-| 交貨 | 24 小時 | 視為半成品,進閘門 |
-| 閘門判斷 | 2 小時 | 交還前台 |
-| 實驗等待 | 24 小時 | 用已經交回的成果來比較 |
+| dispatch_grace | 5m | dispatch_bot enters |
+| agent_pickup | 30m | reassign to next agent |
+| agent_delivery | 24h | treat as partial, go to gate |
+| gate_review | 2h | returned_to_front |
+| experiment_wait | 24h | compare what has been delivered |
 
-### 6.4 防斷規則
+### 6.4 Anti-break rules
 
-- **上鎖和交棒都靠改狀態。** 進場第一步先改狀態,離場最後一步再改狀態;狀態不對就不進場。
-- **每次轉換都留一行記錄**,格式統一,方便 dream 收集:
-  `[段] 動作 | 欄位=值`,例如 `[dispatch] assign claude | type=execute | round=0`、`[gate] reject:completeness | round=1 → continuation`。
-  實驗單例外,只記在 Project 上。
-- **同步只有一個方向**:只在狀態改變時,從 Project 推到 Slack 和 Asana,不從它們回寫,避免循環。
-- **Dream 每天巡一次**:把超過時限、還停在同一個狀態的單,列進當天報告,再收進 Notion。
+- **Lock and hand-off are status writes.** First action on entry and last action on exit is a status change. Wrong status = do not enter.
+- **Every transition writes one log line** in a fixed format for the nightly dream job:
+  `[segment] action | key=value`, e.g. `[dispatch] assign claude | type=execute | round=0`, `[gate] reject:completeness | round=1 -> continuation`.
+  Experiments log to the Project only.
+- **Sync is one-way**: on status change only, Project -> Slack and Asana. Never write back, to avoid loops.
+- **Nightly dream sweep**: items stuck in one status beyond their timeout are listed in the daily report and filed to Notion.
 
-## 7. 兩種子單
+## 7. Sub-issue types
 
-| | 實驗單(A/B test) | 接續單(補足 / 優化) |
+| | experiment (A/B) | continuation (complete / optimize) |
 |---|---|---|
-| 上下文 | 完全看不到:母單、A 的成果、review 意見、其他子單 | 全部帶上:母單、之前的 PR、review 意見 |
-| 起點 | 母單進閘門時記錄的 commit,鏡像到獨立私有倉庫 `exp-<repo>-<issue>-<組>` | 接在原本的分支上繼續 |
-| 權限 | 這個 agent 的 GitHub App 只裝在鏡像倉庫 | 照舊 |
-| 連結 | 主倉庫不留任何連結,單號一個都不能提;只在 Project 上用「實驗組」欄位歸組 | 設為母單的 sub-issue |
-| 收尾 | 比較單 → 勝出的帶回主倉庫 → 鏡像封存 | 直接回到閘門 |
-| 輪次 | 和母單同一輪 | 共用母單的輪次 |
+| context | blind: no access to parent, A's result, review notes or other sub-issues | full: parent, previous PR, review notes |
+| baseline | `gate_commit` mirrored to a private repo `exp-{repo}-{issue}-{group}` | continues on the parent branch |
+| access | the agent's GitHub App is installed on the mirror repo only | unchanged |
+| links | no links or issue numbers in the main repo; grouped only by the Project `experiment_group` field | sub-issue of the parent |
+| close-out | compare issue -> winner merged back -> mirror archived | back to gate |
+| rounds | same round as parent | shares parent's counter |
 
-## 8. 模板
+## 8. Templates
 
-- 收件單:`ISSUE_TEMPLATE/intake.yml`(網頁開單時出現;agent 透過 API 開單時,照 4.1 的指令寫)
-- 交貨單:`pull_request_template.md`。PR 標題要符合 semantic 格式,例如 `feat: ...`、`fix: ...`、`docs: ...`。實驗單的交貨單只填鏡像倉庫裡的單號。
-- 比較單:`dispatch/templates/compare.md`
+- intake: `ISSUE_TEMPLATE/intake.yml` (web UI only; agents opening issues via API follow 4.1)
+- delivery: `pull_request_template.md`. PR titles must follow semantic format (`feat:`, `fix:`, `docs:` ...). Experiment PRs reference mirror-repo issue numbers only.
+- compare: `dispatch/templates/compare.md`
 
-## 9. Project 欄位
+## 9. Project fields
 
-| 欄位 | 類型 | 誰寫 |
+| field | type | written by |
 |---|---|---|
-| 狀態 | 單選(見第 2 節) | 各段進場和離場時寫 |
-| Type | 單選:research / execute / fix / optimize | 派工 bot |
-| 負責 agent | 文字 | 派工 bot |
-| 輪次 | 數字 | review assist |
-| 實驗組 | 文字 | review assist |
+| status | single select (see section 2) | each segment on entry/exit |
+| type | single select: research / execute / fix / optimize | dispatch_bot |
+| agent | text | dispatch_bot |
+| round | number | review_assist |
+| experiment_group | text | review_assist |
 
-## 10. 還沒定 / 待辦
+## 10. Open items
 
-- [ ] 逐一設定 agent,完成一個就把 `status` 改成 `ready`
-- [ ] 補上 Mistral 的 webhook
-- [ ] 確認 Jules 目前的服務狀態;確認 OpenCode 還在用 v1
-- [ ] 補上 custom agent 名單
-- [ ] 決定派工 bot 和 review assist 由哪個 agent 或 app 擔任
-- [ ] 建立 Project 和第 9 節的欄位,接上 Slack 和 Asana
-- [ ] 逾時數值,實際跑一陣子再調
+- [ ] Set up each agent; flip `status` to `ready` when done
+- [ ] Add Mistral webhook URL
+- [ ] Verify Jules service status; confirm OpenCode is on v1
+- [ ] Add custom agents to the roster
+- [ ] Decide which agent/app runs dispatch_bot and review_assist
+- [ ] Create the Project with the fields in section 9; connect Slack and Asana
+- [ ] Remove auto-assign from `.github/workflows/issue-triage.yml` (breaks the dispatch entry condition)
+- [ ] Tune timeouts after a trial run

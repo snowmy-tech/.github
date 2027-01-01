@@ -1,17 +1,17 @@
-<!-- 比較單:由 review assist 在實驗全部交貨(或逾時)後開立 -->
+<!-- Compare issue: opened by review_assist when all experiment groups delivered (or experiment_wait elapsed) -->
 
-## 實驗組
-實驗組 ID:
-基礎 commit:
+## Experiment
+experiment_group:
+gate_commit:
 
-## 成果
-| 組 | Agent | PR | 摘要 |
+## Results
+| group | agent | PR | summary |
 |---|---|---|---|
 | A | | | |
 | B | | | |
 
-## Review assist 比較
+## Review
 -
 
-## 建議
-<!-- 勝出組;或者分不出 / 都不行 → 交還前台 -->
+## Recommendation
+<!-- winner; or no winner / all fail -> returned_to_front -->
