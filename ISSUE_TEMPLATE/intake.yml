@@ -1,0 +1,14 @@
+name: Intake
+description: Record Sky's words verbatim. No interpretation.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Original words only. type, agent and round are set later by dispatch_bot and review_assist.
+  - type: textarea
+    id: original
+    attributes:
+      label: Original message
+      description: Paste verbatim. Do not rephrase, add context, or split intent.
+    validations:
+      required: true

@@ -1,0 +1,124 @@
+# dispatch/roster.yml - read by dispatch_bot
+# Spec: docs/agent-dispatch.md
+version: 0.2
+
+rules:
+  max_rounds: 2
+  round_counted_at: gate_reject        # only a failed gate check costs a round
+  on_exhausted: returned_to_front
+  compare_counts_as_one_round: true
+  only_dispatch_status: ready
+  reassign_max: 2                      # pickup timeouts, no round cost
+  pick_order: [good_at_match, tier, round_robin]
+  fallback_pick: any_ready
+  source_of_truth: project
+  sync: one_way                        # project -> slack, asana; on status change only
+  log_format: "[{segment}] {action} | {key}={value}"
+
+timeouts:                              # defaults, tunable
+  dispatch_grace: 5m
+  agent_pickup: 30m
+  agent_delivery: 24h
+  gate_review: 2h
+  experiment_wait: 24h
+
+types: [research, execute, fix, optimize]
+
+statuses:
+  - intake
+  - dispatching
+  - queued
+  - in_progress
+  - gate
+  - experimenting
+  - comparing
+  - awaiting_sky
+  - returned_to_front
+  - done
+  - rejected
+
+segments:
+  dispatch:
+    enter_when: { event: issues.opened, assignee: none, after: dispatch_grace }
+    lock: { from: intake, to: dispatching }
+    exit_when: { assignee: set, in_project: true, status: in_progress }
+    fallback: { status: queued, notify: sky }
+  gate:
+    enter_when: { event: [pull_request.opened, pull_request.ready_for_review] }
+    checks: [direction, completeness]  # evaluated in order
+    on_fail:
+      direction: experiment
+      completeness: continuation
+      undecidable: experiment
+    fallback: returned_to_front
+  returned_to_front:
+    enter_when: { any: [round_exhausted, timeout, undecidable, illegal_transition] }
+
+subtasks:
+  experiment:                          # A/B
+    context: blind
+    baseline: gate_commit
+    isolation: mirror_repo
+    mirror_name: "exp-{repo}-{issue}-{group}"
+    mirror_visibility: private
+    agent_access: mirror_only          # agent's GitHub App installed on mirror only
+    tracking: project_only             # grouped by experiment_group, no cross-links
+    on_delivered: compare_then_merge   # compare -> merge winner -> archive mirror
+    rounds: same_as_parent
+  continuation:                        # complete / optimize
+    context: full
+    branch: continue_parent
+    links: sub_issue
+    assignee: same_agent
+    rounds: shared_with_parent
+
+agents:
+  - name: copilot
+    status: pending                    # set to ready once configured
+    tier: 1
+    dispatch: { method: assign, target: Copilot }
+    good_at: [execute, fix]
+
+  - name: claude
+    status: pending
+    tier: 1
+    dispatch: { method: assign, target: Claude }    # Agent HQ
+    good_at: [execute, research]
+
+  - name: codex
+    status: pending
+    tier: 1
+    dispatch: { method: assign, target: Codex }     # Agent HQ
+    good_at: [execute, fix]
+
+  - name: jules
+    status: pending
+    tier: 2
+    dispatch: { method: label, value: jules }
+    good_at: [execute]
+
+  - name: kilo
+    status: pending
+    tier: 2
+    dispatch: { method: comment, value: "@kilocode-bot" }
+    good_at: [execute, fix]
+
+  - name: opencode
+    status: pending
+    tier: 2
+    dispatch: { method: comment, value: "/oc" }
+    good_at: [execute, fix]
+    note: GitHub trigger supported on v1 only
+
+  - name: mistral
+    status: pending
+    tier: 3
+    dispatch: { method: webhook, url: TODO }        # webhook pending
+    good_at: [research]
+    note: status must be written back to the Project separately
+
+  # - name: custom-xxx
+  #   status: pending
+  #   tier: 1
+  #   dispatch: { method: assign, target: xxx }
+  #   good_at: []
